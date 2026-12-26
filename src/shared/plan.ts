@@ -12,7 +12,8 @@ export const SurveySchema = z.object({
   goalSec: z.number().int().min(2 * 3600).max(8 * 3600),
   weeklyMiles: z.number().min(0).max(90),
   longestRun: z.number().min(0).max(26),
-  recentRace: z.object({ miles: z.number().positive(), sec: z.number().positive() }).nullable(),
+  /** Current speed over a known distance: a real result, or what they think they could run all out today. */
+  fitness: z.object({ miles: z.number().positive().max(27), sec: z.number().positive().max(30000), raced: z.boolean() }).nullable(),
   runDays: z.array(z.number().int().min(0).max(6)).min(3).max(6),
   longDay: z.number().int().min(0).max(6),
   lifts: z.boolean(),

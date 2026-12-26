@@ -11,17 +11,17 @@ const DISTANCES = [["5K", 3.107], ["10K", 6.214], ["Half", 13.109], ["Marathon",
 const INJURIES = ["Shin splints", "Knee", "Achilles or calf", "Foot", "Hip", "Back"];
 const longDate = (iso: string) => toDate(iso).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
-interface Draft extends Omit<Survey, "race" | "recentRace"> { race: Survey["race"] | null; raceId: string; recentMiles: number | null; recentTime: string }
+interface Draft extends Omit<Survey, "race" | "fitness"> { race: Survey["race"] | null; raceId: string; recentMiles: number | null; recentTime: string; raced: boolean }
 
 export function SurveyFlow({ initial, onDone, onExit }: { initial: Survey | null; onDone: (s: Survey) => void; onExit: () => void }) {
   const today = todayIso();
   const [step, setStep] = useState(0), [dir, setDir] = useState(1);
   const [d, setD] = useState<Draft>(() => initial ? {
     ...initial, raceId: RACES.find((r) => r.name === initial.race.name && r.date === initial.race.date)?.id ?? "other",
-    recentMiles: initial.recentRace?.miles ?? null,
-    recentTime: !initial.recentRace ? "" : initial.recentRace.miles > 10 ? goalClock(initial.recentRace.sec) : clock(initial.recentRace.sec),
+    recentMiles: initial.fitness?.miles ?? null, raced: initial.fitness?.raced ?? false,
+    recentTime: !initial.fitness ? "" : clock(initial.fitness.sec),
   } : {
-    race: null, raceId: "", goalSec: 240 * 60, weeklyMiles: 15, longestRun: 6, recentMiles: null, recentTime: "",
+    race: null, raceId: "", goalSec: 240 * 60, weeklyMiles: 15, longestRun: 6, recentMiles: 3.107, recentTime: "", raced: false,
     runDays: [1, 2, 3, 5], longDay: 5, lifts: false, injuries: [], note: "",
   });
   const set = (p: Partial<Draft>) => setD((o) => ({ ...o, ...p }));
@@ -29,9 +29,11 @@ export function SurveyFlow({ initial, onDone, onExit }: { initial: Survey | null
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [step]);
 
   const races = RACES.filter((r) => planWindow(today, r.date).count >= MIN_WEEKS);
-  const recentSec = d.recentMiles ? parseTime(d.recentTime, d.recentMiles > 10) : null;
+  const typedSec = d.recentMiles ? parseTime(d.recentTime, d.recentMiles > 10) : null;
+  // Between 3:50 and 25:00 a mile. Anything else is a typo.
+  const recentSec = typedSec && typedSec / d.recentMiles! >= 230 && typedSec / d.recentMiles! <= 1500 ? typedSec : null;
   const predicted = d.recentMiles && recentSec ? predictMarathon(d.recentMiles, recentSec) : null;
-  const survey = SurveySchema.safeParse({ ...d, recentRace: d.recentMiles && recentSec ? { miles: d.recentMiles, sec: recentSec } : null });
+  const survey = SurveySchema.safeParse({ ...d, fitness: d.recentMiles && recentSec ? { miles: d.recentMiles, sec: recentSec, raced: d.raced } : null });
   const raceOk = !!d.race && d.race.name.trim().length >= 2 && !!d.race.date && planWindow(today, d.race.date).count >= MIN_WEEKS;
   const p = paces(d.goalSec);
   const toggleDay = (i: number) => {
@@ -75,24 +77,29 @@ export function SurveyFlow({ initial, onDone, onExit }: { initial: Survey | null
         <Big value={d.weeklyMiles} unit="miles a week"><Slider label="Miles per week" min={0} max={80} value={d.weeklyMiles} onChange={(weeklyMiles) => set({ weeklyMiles })} /></Big>
         <Big value={d.longestRun} unit="miles, longest recent run"><Slider label="Longest recent run in miles" min={0} max={22} value={d.longestRun} onChange={(longestRun) => set({ longestRun })} /></Big>
       </div>) },
-    { q: "Raced lately?", help: "Optional. A result from the last few months tells us if your goal fits.", ok: !d.recentMiles || !!recentSec, body: (
+    { q: "How fast could you run today?", help: "Pick any distance and give your best all-out time. An honest guess is fine, no race needed.", ok: !d.recentMiles || !!recentSec, body: (
       <div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-          {DISTANCES.map(([n, m]) => <button key={n} className="choice" aria-pressed={d.recentMiles === m} onClick={() => set({ recentMiles: m, recentTime: "" })}>{n}</button>)}
-          <button className="choice col-span-2 sm:col-span-1" aria-pressed={d.recentMiles === null} onClick={() => set({ recentMiles: null, recentTime: "" })}>No race</button>
+        <div className="grid grid-cols-2 gap-1 sm:grid-cols-5" role="radiogroup" aria-label="Distance">
+          {DISTANCES.map(([n, m]) => <button key={n} role="radio" aria-checked={d.recentMiles === m} className="choice" onClick={() => set({ recentMiles: m, recentTime: d.recentMiles === m ? d.recentTime : "" })}>{n}</button>)}
+          <button role="radio" aria-checked={d.recentMiles === null} className="choice col-span-2 sm:col-span-1" onClick={() => set({ recentMiles: null, recentTime: "" })}>No idea</button>
         </div>
-        {d.recentMiles && (
-          <div className="mt-6">
-            <Labelled label={d.recentMiles > 10 ? "Finish time (h:mm)" : "Finish time (mm:ss)"}><input className="field max-w-xs" inputMode="text" autoComplete="off" placeholder={d.recentMiles > 10 ? "1:52" : "24:30"} value={d.recentTime} onChange={(e) => set({ recentTime: e.target.value })} /></Labelled>
-            {d.recentTime && !recentSec && <p className="mt-2 text-error">Use {d.recentMiles > 10 ? "hours and minutes, like 1:52" : "minutes and seconds, like 24:30"}.</p>}
+        {d.recentMiles ? (
+          <div className="mt-7">
+            <label className="block"><span className="mb-1.5 block text-sm font-medium text-muted">All-out time ({d.recentMiles > 10 ? "h:mm" : "mm:ss"})</span>
+              <input className="field bib h-24 max-w-72 text-6xl" autoComplete="off" placeholder={d.recentMiles > 10 ? "1:52" : d.recentMiles > 5 ? "48:00" : "24:00"} value={d.recentTime} onChange={(e) => set({ recentTime: e.target.value })} /></label>
+            {d.recentTime.length > 3 && !recentSec && <p className="mt-2 text-error">{typedSec ? "That doesn't look right for this distance. Check the time." : `Use ${d.recentMiles > 10 ? "hours and minutes, like 1:52" : "minutes and seconds, like 24:00"}.`}</p>}
+            <div className="mt-4 flex gap-1" role="radiogroup" aria-label="Where this time comes from">
+              <button role="radio" aria-checked={!d.raced} className="choice" onClick={() => set({ raced: false })}>My best guess</button>
+              <button role="radio" aria-checked={d.raced} className="choice" onClick={() => set({ raced: true })}>I raced this recently</button>
+            </div>
             {predicted && (
-              <div className="mt-6 border-t border-rule pt-5">
-                <p className="text-lg">That points to a marathon around <b>{goalClock(predicted)}</b>{predicted > d.goalSec * 1.05 ? `, slower than your ${goalClock(d.goalSec)} goal.` : ", so your goal looks within reach."}</p>
-                {Math.abs(predicted - d.goalSec) > 300 && predicted >= 9000 && predicted <= 23400 && <button className="btn btn-quiet mt-4" onClick={() => set({ goalSec: Math.round(predicted / 60) * 60 })}>Use {goalClock(predicted)} as my goal</button>}
+              <div className="mt-7">
+                <p className="text-lg">With full marathon training, that speed is worth about <b>{goalClock(predicted)}</b>. {predicted > d.goalSec * 1.05 ? `Your ${goalClock(d.goalSec)} goal is faster than that.` : "Your weekly miles decide how close you get."}</p>
+                {predicted > d.goalSec * 1.05 && predicted <= 23400 && <button className="btn btn-quiet mt-4" onClick={() => set({ goalSec: Math.round(predicted / 60) * 60 })}>Use {goalClock(predicted)} as my goal</button>}
               </div>
             )}
           </div>
-        )}
+        ) : <p className="mt-7 text-lg text-muted">No problem. Your plan will start from your weekly miles, and your goal will be more of a guess.</p>}
       </div>) },
     { q: "Which days can you run?", help: "Choose three to six. Then pick the one for long runs.", ok: d.runDays.length >= 3 && d.runDays.length <= 6, body: (
       <div>

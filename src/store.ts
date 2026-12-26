@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addDays, daysBetween, mondayOf, toIso } from "./shared/dates";
 import { buildPlan, type Coach, type Plan, type Survey, type WeekSpec } from "./shared/plan";
+import type { RunLog, StravaRun } from "./shared/runs";
 import { RACES } from "./shared/races";
 import { sampleSpecs } from "./shared/sample";
 
-export interface RunLog { done: boolean; miles: number | null; sec: number | null; effort: number | null; note: string; source: "manual" | "strava" }
 export interface Saved { survey: Survey; start: string; specs: WeekSpec[]; coach: Coach | null; logs: Record<string, RunLog> }
 
 const KEY = "blue-line-v2";
@@ -58,7 +58,7 @@ function demoData(): Saved {
   const race = RACES.find((r) => daysBetween(today, r.date) > 80) ?? RACES[RACES.length - 1];
   const survey: Survey = {
     race: { name: race.name, short: race.short, city: race.city, date: race.date }, goalSec: 230 * 60, weeklyMiles: 18, longestRun: 7,
-    recentRace: null, runDays: [1, 2, 3, 5, 6], longDay: 5, lifts: true, injuries: [], note: "",
+    fitness: null, runDays: [1, 2, 3, 5, 6], longDay: 5, lifts: true, injuries: [], note: "",
   };
   const start = addDays(mondayOf(today), -35);
   const count = daysBetween(start, mondayOf(race.date)) / 7 + 1;
@@ -73,6 +73,51 @@ function demoData(): Saved {
   });
   return saved;
 }
+
+interface StravaState { ready: boolean; connected: boolean; name?: string; runs: StravaRun[]; error?: string; busy: boolean; at: number }
+
+/** Strava runs live only in memory here: reloaded on open, on return to the tab, and on request. */
+export function useStrava(from: string, off: boolean) {
+  const [state, set] = useState<StravaState>({ ready: true, connected: false, runs: [], busy: !off, at: 0 });
+  const last = useRef(0);
+  const sync = useCallback(async (force = false) => {
+    if (off) return;
+    last.current = Date.now();
+    set((s) => ({ ...s, busy: true }));
+    try {
+      const r = await fetch(`/api/strava/runs?from=${from}${force ? "&force=1" : ""}`), v = await r.json();
+      set((s) => ({ ready: v.ready ?? s.ready, connected: v.connected ?? s.connected, name: v.name, runs: v.runs ?? (v.connected === false ? [] : s.runs), error: v.error, busy: false, at: v.runs ? Date.now() : s.at }));
+    } catch { set((s) => ({ ...s, busy: false, error: "Can't reach the server." })); }
+  }, [from, off]);
+  useEffect(() => {
+    void sync();
+    const back = () => { if (document.visibilityState === "visible" && Date.now() - last.current > 10 * 60_000) void sync(); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [sync]);
+  const disconnect = async () => {
+    set((s) => ({ ...s, busy: true }));
+    const ok = await fetch("/api/strava", { method: "DELETE" }).then((r) => r.ok, () => false);
+    set((s) => (ok ? { ready: s.ready, connected: false, runs: [], busy: false, at: 0 } : { ...s, busy: false, error: "Couldn't disconnect. Try again." }));
+  };
+  return { ...state, sync, disconnect };
+}
+
+const RETURN: Record<string, string> = {
+  connected: "Strava is connected.", denied: "Strava wasn't connected, because access was declined.", scope: "Strava needs permission to see your activities. Connect again and leave that box ticked.",
+  expired: "That Strava link timed out. Try connecting again.", failed: "Strava couldn't connect. It may be at its athlete limit, so try again or ask whoever invited you.", setup: "Strava isn't set up on the server yet.",
+};
+/** The message to show after coming back from Strava's sign-in page. */
+export function takeStravaResult() {
+  const q = new URLSearchParams(location.search), r = q.get("strava");
+  return r ? RETURN[r] ?? "" : "";
+}
+export const clearStravaResult = () => {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("strava")) return;
+  q.delete("strava");
+  history.replaceState(null, "", location.pathname + (q.size ? `?${q}` : ""));
+};
 
 export function useTheme() {
   const [theme, set] = useState<"dark" | "light">(() => (localStorage.getItem("blue-line-theme") as "dark" | "light") ?? "dark");

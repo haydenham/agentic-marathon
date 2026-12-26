@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n web,api \"vite --port 5199 --strictPort\" \"tsx watch src/server/index.ts\"",
+    "dev": "concurrently -k -n web,api \"vite --port 5199 --strictPort\" \"tsx watch --env-file-if-exists=.env src/server/index.ts\"",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

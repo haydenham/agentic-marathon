@@ -6,6 +6,8 @@ import { streamSSE } from "hono/streaming";
 import { daysBetween, toIso } from "../shared/dates";
 import { MIN_WEEKS, planWindow, SurveySchema } from "../shared/plan";
 import { PlanError, writePlan } from "./coach";
+import { stravaRoutes } from "./strava";
+import { fileVault } from "./vault";
 
 const app = new Hono();
 
@@ -48,6 +50,13 @@ app.post("/api/plan", bodyLimit({ maxSize: 8 * 1024 }), async (c) => {
     } finally { clearInterval(beat); busy = false; }
   });
 });
+
+const env = process.env;
+if (env.TOKEN_KEY) app.route("/api/strava", stravaRoutes({
+  clientId: env.STRAVA_CLIENT_ID ?? "", clientSecret: env.STRAVA_CLIENT_SECRET ?? "",
+  appUrl: env.APP_URL ?? "http://localhost:5199", apiBase: env.STRAVA_API_BASE ?? "https://www.strava.com/api/v3",
+}, fileVault(".data", env.TOKEN_KEY)));
+else console.warn("TOKEN_KEY is not set, so Strava is off. See .env.example.");
 
 // Local only for now. The deploy step makes this configurable, once login is in place.
 serve({ fetch: app.fetch, port: 8787, hostname: "127.0.0.1" }, (i) => console.log(`api on http://127.0.0.1:${i.port}`));

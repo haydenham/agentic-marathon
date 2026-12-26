@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Course } from "../ui/Course";
 import { Icon, mi, TYPE_LABEL, typeFill, Wordmark } from "../ui/bits";
 import { LogSheet } from "../ui/LogSheet";
-import { planOf, todayIso, type RunLog, type Saved } from "../store";
+import { clearStravaResult, planOf, takeStravaResult, todayIso, useStrava, type Saved } from "../store";
+import { mergeLogs, type RunLog } from "../shared/runs";
 import { addDays, daysBetween, DOW, monthDay, toDate, weekday } from "../shared/dates";
 import { clock, goalClock, paceRange, paces } from "../shared/paces";
 import type { Day, Week } from "../shared/plan";
@@ -12,7 +13,11 @@ interface Props { saved: Saved; onChange: (s: Saved) => void; demo: boolean; the
 
 export function Dashboard({ saved, onChange, demo, theme, onTheme, onRestart }: Props) {
   const plan = useMemo(() => planOf(saved), [saved.specs, saved.start, saved.survey]);
-  const today = todayIso(), { survey, logs } = saved, p = paces(survey.goalSec);
+  const today = todayIso(), { survey } = saved, p = paces(survey.goalSec);
+  const strava = useStrava(plan.start, demo);
+  const logs = useMemo(() => mergeLogs(saved.logs, strava.runs), [saved.logs, strava.runs]);
+  const [notice, setNotice] = useState(takeStravaResult);
+  useEffect(clearStravaResult, []);
   const end = addDays(plan.start, plan.weeks.length * 7 - 1);
   const clamp = (d: string) => (d < plan.start ? plan.start : d > end ? end : d);
   const [picked, setPicked] = useState(() => (today < plan.start ? plan.weeks[0].days.find((d) => d.miles > 0)?.date : null) ?? clamp(today));
@@ -29,7 +34,7 @@ export function Dashboard({ saved, onChange, demo, theme, onTheme, onRestart }: 
   const total = all.reduce((a, d) => a + logged(d), 0);
 
   const save = (date: string, log: RunLog | null) => {
-    const next = { ...logs };
+    const next = { ...saved.logs };
     if (log) next[date] = log; else delete next[date];
     onChange({ ...saved, logs: next });
     setLogging(null);
@@ -71,7 +76,8 @@ export function Dashboard({ saved, onChange, demo, theme, onTheme, onRestart }: 
                     <>
                       <span className="flex items-center gap-2 font-semibold"><span className="grid size-7 place-items-center rounded-full bg-ink text-bg"><Icon name="check" size={17} /></span>{log.miles ?? mi(day.miles)} mi{log.sec ? ` in ${clock(log.sec)} · ${clock(log.sec / (log.miles || day.miles || 1))}/mi` : ""}</span>
                       <button className="btn btn-quiet" onClick={() => setLogging(day.date)}>Edit run</button>
-                      {log.source === "strava" && <span className="text-sm text-muted">From Strava{demo && " (sample)"}</span>}
+                      {log.source === "strava" && !log.runs.length && <span className="text-sm text-muted">From Strava (sample)</span>}
+                      {log.runs.map((r) => <p key={r.id} className="w-full text-muted">{r.name}{r.hr ? ` · ${r.hr} bpm` : ""}{r.climbFt ? ` · ${r.climbFt} ft climb` : ""} · <a className="font-semibold text-ink underline underline-offset-4" href={`https://www.strava.com/activities/${r.id}`} target="_blank" rel="noreferrer">View on Strava</a></p>)}
                       {log.note && <p className="w-full text-ink/85">“{log.note}”</p>}
                     </>
                   ) : day.date > today ? <p className="text-muted">{today < plan.start ? `Your plan starts ${monthDay(plan.start)}. Until then, keep running what you run now.` : "You can log this once the day comes."}</p> : (
@@ -139,7 +145,23 @@ export function Dashboard({ saved, onChange, demo, theme, onTheme, onRestart }: 
             </dl>
             {coach && <><h2 className="head mt-10 mb-2 text-2xl">Why this plan</h2><p className="text-muted">{coach.summary}</p></>}
             <h2 className="head mt-10 mb-2 text-2xl">Strava</h2>
-            <p className="text-muted">{demo ? "The Strava runs here are made up, to show how synced runs will look." : "Not connected yet. Syncing comes in a later build. Logging by hand works now."}</p>
+            {demo ? <p className="text-muted">The Strava runs here are made up, to show how synced runs will look.</p> : (
+              <div aria-live="polite">
+                {notice && !strava.error && <p className="mb-2 font-semibold">{notice}</p>}
+                {strava.error && <p className="mb-2 text-error">{strava.error}</p>}
+                {strava.connected ? (
+                  <>
+                    <p className="text-muted">{strava.name ? `${strava.name}. ` : ""}{strava.busy ? "Syncing your runs." : strava.runs.length ? `${strava.runs.length} run${strava.runs.length > 1 ? "s" : ""} since your plan started.` : today < plan.start ? `Your runs will show up here from ${monthDay(plan.start)}.` : "No runs yet since your plan started."}</p>
+                    <div className="mt-4 flex gap-2"><button className="btn btn-quiet" disabled={strava.busy} onClick={() => void strava.sync(true)}>Sync now</button><button className="btn" disabled={strava.busy} onClick={() => { setNotice(""); void strava.disconnect(); }}>Disconnect</button></div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-muted">{strava.ready ? "Connect once and your runs log themselves. Anything you type by hand wins." : "Strava isn't set up on the server yet. Logging by hand works now."}</p>
+                    {strava.ready && !strava.busy && <a className="btn mt-4 bg-[#fc5200] text-white" href="/api/strava/connect">Connect with Strava</a>}
+                  </>
+                )}
+              </div>
+            )}
             {!demo && <button className="btn btn-quiet mt-10" onClick={onRestart}>Build a different plan</button>}
           </div>
         </section>

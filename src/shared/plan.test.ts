@@ -6,7 +6,7 @@ import { sampleSpecs } from "./sample";
 
 const base: Survey = {
   race: { name: "Milwaukee Marathon", short: "Milwaukee", city: "", date: "2027-04-10" },
-  goalSec: 230 * 60, weeklyMiles: 15, longestRun: 6, recentRace: null,
+  goalSec: 230 * 60, weeklyMiles: 15, longestRun: 6, fitness: null,
   runDays: [1, 2, 3, 5, 6], longDay: 5, lifts: true, injuries: [], note: "",
 };
 const today = "2026-12-22";
